@@ -106,6 +106,44 @@ export const ContactHomeScreen: React.FC<ContactHomeScreenProps> = ({
         if (c.user_id) ids.add(c.user_id);
       });
 
+      // Expand to ALL profile IDs belonging to the phone numbers of these connected citizens
+      if (ids.size > 0) {
+        try {
+          const { data: senderProfiles } = await supabaseAdmin
+            .from('profiles')
+            .select('id, phone_number')
+            .in('id', Array.from(ids));
+
+          const senderDigitsList = (senderProfiles || [])
+            .map(p => (p.phone_number || '').replace(/\D/g, ''))
+            .filter(d => d.length >= 8);
+
+          if (senderDigitsList.length > 0) {
+            const { data: allProfiles } = await supabaseAdmin
+              .from('profiles')
+              .select('id, phone_number')
+              .eq('role', 'NORMAL_USER');
+
+            (allProfiles || []).forEach(p => {
+              const pDigits = (p.phone_number || '').replace(/\D/g, '');
+              if (senderDigitsList.some(sd => sd === pDigits || (sd.length >= 10 && pDigits.endsWith(sd.slice(-10))) || (pDigits.length >= 10 && sd.endsWith(pDigits.slice(-10))))) {
+                ids.add(p.id);
+              }
+            });
+          }
+        } catch (expandErr) {
+          console.warn('[ContactHomeScreen] Profile expansion error:', expandErr);
+        }
+      }
+
+      // If new incoming connection requests arrived, alert emergency contact
+      (requests || []).forEach((r: any) => {
+        if (!lastStatusRef.current[`req_${r.id}`]) {
+          lastStatusRef.current[`req_${r.id}`] = 'NOTIFIED';
+          notificationService.dispatchConnectionRequest(r.sender_name || 'A family member');
+        }
+      });
+
       const idList = Array.from(ids);
       setAuthorizedCitizenIds(idList);
       authorizedIdsRef.current = idList;
@@ -181,10 +219,51 @@ export const ContactHomeScreen: React.FC<ContactHomeScreenProps> = ({
         .maybeSingle();
 
       if (data) {
-        setActiveEmergency(data);
-        if (!lastStatusRef.current[data.id]) {
-          lastStatusRef.current[data.id] = data.current_status;
+        const emergencyId = data.id;
+        const currentStatus = data.current_status as EmergencyStatus;
+        const previousStatus = lastStatusRef.current[emergencyId];
+        const patientName = data.patient?.full_name || 'Your Connected Family Member';
+
+        // 1. Dispatch SOS Alert if it's a new emergency (or freshly discovered on poll)
+        if (!previousStatus || (currentStatus === 'SOS_ACTIVATED' && previousStatus !== 'SOS_ACTIVATED')) {
+          lastStatusRef.current[emergencyId] = currentStatus;
+          notificationService.dispatchSosAlert({
+            emergencyId: data.id,
+            patientName: patientName,
+            locationText: data.address_text || 'Live GPS Incident Coordinates'
+          });
+        } 
+        // 2. Dispatch status progression notification whenever ambulance driver advances status
+        else if (currentStatus && currentStatus !== previousStatus) {
+          lastStatusRef.current[emergencyId] = currentStatus;
+          const statusLabel = STATUS_LABELS[currentStatus] || currentStatus;
+
+          let details = `Emergency status advanced to ${statusLabel}.`;
+          if (currentStatus === 'REQUEST_ACCEPTED') {
+            details = `Paramedic unit accepted the emergency dispatch for ${patientName}.`;
+          } else if (currentStatus === 'AMBULANCE_DISPATCHED') {
+            details = `Ambulance unit dispatched and heading toward ${patientName}'s location.`;
+          } else if (currentStatus === 'AMBULANCE_ON_THE_WAY') {
+            details = `Ambulance is en route with sirens active. Live GPS tracking is online.`;
+          } else if (currentStatus === 'AMBULANCE_ARRIVED') {
+            details = `Ambulance arrived at the scene. Paramedics attending to ${patientName}.`;
+          } else if (currentStatus === 'PATIENT_PICKED_UP') {
+            details = `${patientName} is secured inside ambulance, heading to trauma hospital.`;
+          } else if (currentStatus === 'PATIENT_REACHED_HOSPITAL') {
+            details = `Ambulance arrived at hospital trauma center. Medical handover underway.`;
+          } else if (currentStatus === 'EMERGENCY_RESOLVED') {
+            details = `Emergency completed safely. ${patientName} is under hospital medical care.`;
+          } else if (currentStatus === 'EMERGENCY_CANCELLED') {
+            details = `Emergency request for ${patientName} was cancelled.`;
+          }
+
+          notificationService.dispatchStatusUpdate({
+            statusLabel: `${patientName}: ${statusLabel}`,
+            details: details
+          });
         }
+
+        setActiveEmergency(data);
         const hasAccepted = data.assigned_ambulance_id && data.current_status !== 'SOS_ACTIVATED';
         if (hasAccepted) {
           fetchAmbulanceTelemetry(data.assigned_ambulance_id, data.id);

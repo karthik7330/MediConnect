@@ -118,18 +118,51 @@ export const contactService = {
         return false;
       }
 
-      // If accepted, establish reciprocal emergency contact link
+      // If accepted, establish reciprocal emergency contact link across all profiles of sender
       if (status === 'ACCEPTED') {
-        const { error: insertErr } = await supabase.from('emergency_contacts').upsert([
-          {
-            user_id: request.sender_user_id,
-            contact_user_id: recipientUserId,
-            contact_name: request.sender_name,
-            can_receive_alerts: true
+        try {
+          const linksToInsert = [
+            {
+              user_id: request.sender_user_id,
+              contact_user_id: recipientUserId,
+              contact_name: request.sender_name,
+              can_receive_alerts: true
+            }
+          ];
+
+          // Look up sender's phone number to also link any sibling profiles with the same phone
+          const { data: senderProf } = await supabase
+            .from('profiles')
+            .select('phone_number')
+            .eq('id', request.sender_user_id)
+            .maybeSingle();
+
+          if (senderProf?.phone_number) {
+            const senderDigits = senderProf.phone_number.replace(/\D/g, '');
+            const { data: siblings } = await supabase
+              .from('profiles')
+              .select('id, phone_number')
+              .eq('role', 'NORMAL_USER');
+
+            (siblings || []).forEach(sib => {
+              const sibDigits = (sib.phone_number || '').replace(/\D/g, '');
+              if (sib.id !== request.sender_user_id && (sibDigits === senderDigits || (senderDigits.length >= 10 && sibDigits.endsWith(senderDigits.slice(-10))))) {
+                linksToInsert.push({
+                  user_id: sib.id,
+                  contact_user_id: recipientUserId,
+                  contact_name: request.sender_name,
+                  can_receive_alerts: true
+                });
+              }
+            });
           }
-        ]);
-        if (insertErr) {
-          console.warn('[contactService] emergency_contacts link warning:', insertErr.message);
+
+          const { error: insertErr } = await supabase.from('emergency_contacts').upsert(linksToInsert);
+          if (insertErr) {
+            console.warn('[contactService] emergency_contacts link warning:', insertErr.message);
+          }
+        } catch (linkEx) {
+          console.warn('[contactService] Link exception:', linkEx);
         }
       }
 

@@ -1,6 +1,6 @@
 import * as Notifications from 'expo-notifications';
 import * as TaskManager from 'expo-task-manager';
-import { Platform } from 'react-native';
+import { Platform, Vibration } from 'react-native';
 import { supabase } from '../lib/supabase';
 
 export const BACKGROUND_NOTIFICATION_TASK = 'MEDICONNECT_BACKGROUND_NOTIFICATION_TASK';
@@ -120,6 +120,10 @@ export const notificationService = {
     locationText: string;
   }): Promise<void> {
     try {
+      try {
+        Vibration.vibrate([0, 500, 250, 500, 250, 500]);
+      } catch {}
+
       await Notifications.scheduleNotificationAsync({
         content: {
           title: '🚨 CRITICAL SOS ACTIVATED',
@@ -129,7 +133,7 @@ export const notificationService = {
           data: { emergencyId: params.emergencyId, type: 'SOS_ACTIVATED' },
           categoryIdentifier: 'EMERGENCY_ALERTS'
         },
-        trigger: null // Deliver immediately
+        trigger: Platform.OS === 'android' ? { channelId: 'emergency_sos' } : null
       });
     } catch (err) {
       console.warn('[NotificationService] dispatchSosAlert error:', err);
@@ -143,6 +147,10 @@ export const notificationService = {
     patientLocation: string;
   }): Promise<void> {
     try {
+      try {
+        Vibration.vibrate([0, 400, 200, 400]);
+      } catch {}
+
       await Notifications.scheduleNotificationAsync({
         content: {
           title: '🚑 INCOMING EMERGENCY DISPATCH (60s)',
@@ -151,7 +159,7 @@ export const notificationService = {
           priority: Notifications.AndroidNotificationPriority.MAX,
           data: { offerId: params.offerId, type: 'AMBULANCE_OFFER' }
         },
-        trigger: null
+        trigger: Platform.OS === 'android' ? { channelId: 'ambulance_dispatch' } : null
       });
     } catch (err) {
       console.warn('[NotificationService] dispatchAmbulanceOffer error:', err);
@@ -164,6 +172,10 @@ export const notificationService = {
     details: string;
   }): Promise<void> {
     try {
+      try {
+        Vibration.vibrate([0, 300, 150, 300]);
+      } catch {}
+
       await Notifications.scheduleNotificationAsync({
         content: {
           title: `🏥 Emergency Update: ${params.statusLabel}`,
@@ -173,7 +185,7 @@ export const notificationService = {
           data: { type: 'STATUS_UPDATE' },
           categoryIdentifier: 'STATUS_UPDATES'
         },
-        trigger: null
+        trigger: Platform.OS === 'android' ? { channelId: 'emergency_sos' } : null
       });
     } catch (err) {
       console.warn('[NotificationService] dispatchStatusUpdate error:', err);
@@ -190,7 +202,7 @@ export const notificationService = {
           sound: 'default',
           data: { type: 'CONNECTION_REQUEST' }
         },
-        trigger: null
+        trigger: Platform.OS === 'android' ? { channelId: 'general_updates' } : null
       });
     } catch (err) {
       console.warn('[NotificationService] dispatchConnectionRequest error:', err);
